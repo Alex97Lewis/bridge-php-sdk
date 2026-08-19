@@ -31,6 +31,7 @@ final class BridgeServiceProvider extends ServiceProvider
             pollInterval: (int) $this->config()->get('bridge.poll.interval', 2),
             pollTimeout: (int) $this->config()->get('bridge.poll.timeout', 300),
             stepsTimeout: (int) $this->config()->get('bridge.timeout.steps', 180),
+            scrapeTimeout: (int) $this->config()->get('bridge.timeout.scrape', 90),
         ));
     }
 

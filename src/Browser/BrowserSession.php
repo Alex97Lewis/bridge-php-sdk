@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SystemsX\Bridge\Browser;
 
 use Illuminate\Support\Facades\Log;
+use SystemsX\Bridge\Data\ScrapeResult;
 use SystemsX\Bridge\Exceptions\BridgeException;
 use SystemsX\Bridge\Exceptions\StepFailedException;
 use SystemsX\Bridge\Http\Retry;
@@ -223,6 +224,39 @@ final class BrowserSession
         $collected = is_array($output['collected'] ?? null) ? $output['collected'] : $output;
 
         return $collected;
+    }
+
+    /**
+     * Read this page as a document.
+     *
+     * A read, so it flushes: everything queued before it — the sign-in, the
+     * navigation — runs first, in the same request, and the scrape sees the page
+     * they produced. That is what makes this the way to scrape behind a login,
+     * where bridge()->scrape() cannot be: that one brings its own browser and
+     * would arrive at the sign-in form.
+     *
+     *     $page = $browser->restoreSession($key)->navigate($url)->scrape();
+     *     $page->markdown;
+     *
+     * @param  int|null  $maxLength  Characters of HTML to read before truncating.
+     * @param  bool  $includeHtml  False to leave the raw HTML out of the response.
+     *                             It is larger than everything else here put
+     *                             together, and a caller reading the markdown and
+     *                             the links should not have to receive it.
+     */
+    public function scrape(?int $maxLength = null, bool $includeHtml = true): ScrapeResult
+    {
+        $values = [];
+
+        if ($maxLength !== null) {
+            $values['max_length'] = $maxLength;
+        }
+
+        if (! $includeHtml) {
+            $values['include_html'] = false;
+        }
+
+        return ScrapeResult::fromResponse($this->read('scrape', $values));
     }
 
     /**

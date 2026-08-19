@@ -33,6 +33,7 @@ if (! function_exists('bridge')) {
             pollInterval: (int) config('bridge.poll.interval', 2),
             pollTimeout: (int) config('bridge.poll.timeout', 300),
             stepsTimeout: (int) config('bridge.timeout.steps', 180),
+            scrapeTimeout: (int) config('bridge.timeout.scrape', 90),
         );
     }
 }

@@ -87,6 +87,23 @@ final class BridgeFake implements Transport
      */
     private array $failingSteps = [];
 
+    /**
+     * Pages scripted for a scrape, keyed by URL. The '*' key answers any URL.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $scrapes = [];
+
+    /** Scripted reason a scrape refuses, if any. */
+    private ?string $failingScrape = null;
+
+    /**
+     * URLs bridge()->scrape() was called with, in order.
+     *
+     * @var list<string>
+     */
+    private array $scraped = [];
+
     public function __construct()
     {
         // No providers by default, so client-side validation checks only the
@@ -184,6 +201,37 @@ final class BridgeFake implements Transport
     public function failsStep(string $action, string $reason = 'Element not found.'): self
     {
         $this->failingSteps[$action] = $reason;
+
+        return $this;
+    }
+
+    /**
+     * Script the page a scrape answers with.
+     *
+     * Covers both ways in, because a consumer should not have to know which one
+     * it is exercising: bridge()->scrape($url), and $browser->...->scrape() as a
+     * step on a session.
+     *
+     *     Bridge::fake()->scrapes(['title' => 'Hello', 'markdown' => '# Hello']);
+     *
+     * @param  array<string, mixed>  $page
+     * @param  string|null  $url  Script one URL only. Null answers any.
+     */
+    public function scrapes(array $page, ?string $url = null): self
+    {
+        $this->scrapes[$url ?? '*'] = $page;
+
+        // The step path reads from the same script, so a session scrape answers
+        // with the page too rather than an empty result.
+        return $this->answers('scrape', $page);
+    }
+
+    /**
+     * Script a scrape that refuses, for a test covering an unreadable page.
+     */
+    public function failsScrape(string $reason = 'Could not read that page.'): self
+    {
+        $this->failingScrape = $reason;
 
         return $this;
     }
@@ -332,6 +380,36 @@ final class BridgeFake implements Transport
         return $this;
     }
 
+    /**
+     * Assert a page was scraped through bridge()->scrape().
+     *
+     * A scrape driven on a session is a step, so assert that with
+     * assertDrove($token, 'scrape') instead.
+     */
+    public function assertScraped(?string $url = null): self
+    {
+        if ($url === null) {
+            Assert::assertNotEmpty($this->scraped, 'No page was scraped.');
+
+            return $this;
+        }
+
+        Assert::assertContains(
+            $url,
+            $this->scraped,
+            "[{$url}] was not scraped. Scraped: ".(implode(', ', $this->scraped) ?: 'nothing'),
+        );
+
+        return $this;
+    }
+
+    public function assertNothingScraped(): self
+    {
+        Assert::assertEmpty($this->scraped, 'A page was scraped: '.implode(', ', $this->scraped));
+
+        return $this;
+    }
+
     public function assertSessionClosed(string $token): self
     {
         Assert::assertContains($token, $this->closed, 'That browser session was never closed.');
@@ -472,6 +550,30 @@ final class BridgeFake implements Transport
                 'url' => 'https://provider.test/account',
                 'expires_at' => '2026-01-01T01:00:00+00:00',
                 'cookies' => 1,
+            ];
+        }
+
+        if ($path === 'playbooks/scrape') {
+            $url = is_string($payload['url'] ?? null) ? $payload['url'] : '';
+
+            $this->scraped[] = $url;
+
+            if ($this->failingScrape !== null) {
+                throw new BridgeException($this->failingScrape);
+            }
+
+            // The data itself, not the {hash, status} envelope the run endpoints
+            // answer with. A scrape stores nothing, so there is no hash to give.
+            return [
+                'url' => $url,
+                'title' => '',
+                'description' => null,
+                'html' => '',
+                'markdown' => '',
+                'links' => [],
+                'wordCount' => 0,
+                'truncated' => false,
+                ...($this->scrapes[$url] ?? $this->scrapes['*'] ?? []),
             ];
         }
 

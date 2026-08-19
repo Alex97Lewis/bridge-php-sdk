@@ -38,11 +38,16 @@ return [
     | legitimately sit for a while: a single wait_for_element inside Bridge
     | defaults to 30s and a batch may hold several.
     |
+    | `scrape` is for bridge()->scrape(), which blocks while Bridge takes a
+    | browser and loads the page — there is no hash to poll, so the whole of the
+    | work happens inside the one request.
+    |
     */
 
     'timeout' => [
         'default' => (int) env('BRIDGE_TIMEOUT', 30),
         'steps' => (int) env('BRIDGE_STEPS_TIMEOUT', 180),
+        'scrape' => (int) env('BRIDGE_SCRAPE_TIMEOUT', 90),
     ],
 
     /*

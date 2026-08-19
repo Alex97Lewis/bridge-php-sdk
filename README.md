@@ -143,6 +143,90 @@ $run = bridge()->runPlaybook('tui', PlaybookType::Search, [
 Bridge validates `departure`, `destination` and `duration` against the schema and
 names the valid options when it refuses, so fetch the schema first.
 
+## Scraping a page
+
+The one thing Bridge does that isn't about a provider, and the one that leaves no
+record — no run is opened, nothing is stored, and there is no hash. So it blocks and
+answers with the page:
+
+```php
+$page = bridge()->scrape('https://example.com/article');
+
+$page->title;        // the page title
+$page->markdown;     // the readable content, as a document
+$page->html;         // the rendered DOM
+$page->links;        // every link on the page, absolute and deduplicated
+$page->urls();       // just the URLs
+$page->internalLinks();
+```
+
+`markdown` is the *readable* content. Navigation, headers, footers, sidebars, cookie
+banners and share widgets are stripped on Bridge's side, so what you get reads as a
+document rather than as a page. Bridge uses Mozilla's Readability algorithm for this,
+falling back to a cleaned `<body>` on a page that isn't an article — a dashboard, a
+search results page — which is the common case behind a login.
+
+`html` is the largest field by an order of magnitude. Leave it out when you don't need
+it:
+
+```php
+$page = $browser->navigate($url)->scrape(includeHtml: false);
+```
+
+### Scraping behind a login
+
+`bridge()->scrape()` brings its own browser, so it can only reach a page that needs no
+login — point it at a page behind one and it arrives at the sign-in form.
+
+To scrape a page you have to sign in for, drive a browser and scrape the page it's
+already on:
+
+```php
+$browser = bridge()->spawn();
+
+try {
+    $browser->navigate('https://provider.test/login')
+        ->type('#username', $username)
+        ->type('#password', $password)
+        ->click('button[type=submit]')
+        ->waitFor('.dashboard');
+
+    $page = $browser->navigate('https://provider.test/reports/42')->scrape();
+} finally {
+    $browser?->close();
+}
+```
+
+`scrape()` is a read, so it flushes: the whole chain above is **one** request, and the
+scrape runs against the page the login produced.
+
+### Signing in once and scraping later
+
+Store the session and hold the *key*, not the browser. A browser left open counts
+against your allowance and gets reaped once it's been idle for its TTL — ten minutes by
+default — but a stored session outlives it:
+
+```php
+// once
+$browser = bridge()->spawn();
+$browser->navigate($loginUrl)->type('#username', $u)->type('#password', $p)->click('#in');
+$key = $browser->storeSession();
+$browser->close();
+
+// as often as you like afterwards, on a fresh browser, with no login
+$browser = bridge()->spawn();
+
+try {
+    $page = $browser->restoreSession($key)->navigate($url)->scrape();
+} finally {
+    $browser->close();
+}
+```
+
+Holding the browser open instead is the obvious approach and the wrong one: it blocks
+your next `spawn()` under the default allowance of one session per key, and the reaper
+takes it anyway.
+
 ## Driving a browser
 
 For work that doesn't justify a playbook. Mutating calls chain; a read sends
@@ -333,6 +417,21 @@ $bridge->assertDroveInOrder($token, ['navigate', 'input', 'click']);
 $bridge->assertSessionClosed($token);
 $bridge->batchCount($token);      // requests spent — asserts the chain actually batched
 ```
+
+### Faking a scrape
+
+```php
+$fake = Bridge::fake()->scrapes(['title' => 'Dashboard', 'markdown' => '# Dashboard']);
+
+$page = bridge()->scrape('https://example.com/');
+
+$fake->assertScraped('https://example.com/');
+```
+
+`scrapes()` scripts both ways in, so a test does not have to know whether the code under
+test uses `bridge()->scrape()` or `$browser->...->scrape()`. Pass a URL to script one
+page only. A scrape driven on a session is a step, so assert it as one —
+`assertDrove($token, 'scrape')`. `failsScrape()` covers the unreadable page.
 
 ## Development
 

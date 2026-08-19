@@ -8,6 +8,7 @@ use SystemsX\Bridge\Browser\BrowserSession;
 use SystemsX\Bridge\Data\BookingRequest;
 use SystemsX\Bridge\Data\Manifest;
 use SystemsX\Bridge\Data\RunResult;
+use SystemsX\Bridge\Data\ScrapeResult;
 use SystemsX\Bridge\Enums\PlaybookType;
 use SystemsX\Bridge\Exceptions\BridgeException;
 use SystemsX\Bridge\Exceptions\SessionExpiredException;
@@ -36,6 +37,7 @@ final class Bridge
         private readonly int $pollInterval = 2,
         private readonly int $pollTimeout = 300,
         private readonly int $stepsTimeout = 180,
+        private readonly int $scrapeTimeout = 90,
     ) {}
 
     /**
@@ -126,6 +128,42 @@ final class Bridge
             pollInterval: $this->pollInterval,
             pollTimeout: $this->pollTimeout,
         );
+    }
+
+    /**
+     * Read a page and hand back what it says: title, links, HTML, and its
+     * readable content as markdown.
+     *
+     *     $page = bridge()->scrape('https://example.com/article');
+     *     $page->markdown;
+     *
+     * The one thing Bridge does that is not about a provider, and the one that
+     * leaves no record — no run is opened, nothing is stored, and there is no
+     * hash. So this blocks, unlike runPlaybook(): the answer comes back on the
+     * response because there is nowhere for a later request to read it from.
+     *
+     * It brings its own browser, so it can only reach a page that needs no login.
+     * To scrape behind one, spawn a browser, sign in, and use
+     * {@see BrowserSession::scrape()} — the same read, on a page you have already
+     * navigated to.
+     *
+     * @param  int|null  $timeout  Seconds to allow. Longer than an ordinary request
+     *                             by default: the whole page load happens inside it.
+     */
+    public function scrape(string $url, ?int $timeout = null): ScrapeResult
+    {
+        // Retry::Safe, where every other post() here is Never. Never is right for
+        // a run request, because a replayed one queues a second run and a booking
+        // gets made twice. A scrape creates nothing and stores nothing, so a
+        // retried request is a second read of the same page — and the transport's
+        // three attempts are worth having against a blip on a call that is doing
+        // real work.
+        return ScrapeResult::fromResponse($this->transport->post(
+            'playbooks/scrape',
+            ['url' => $url],
+            Retry::Safe,
+            $timeout ?? $this->scrapeTimeout,
+        ));
     }
 
     /**
