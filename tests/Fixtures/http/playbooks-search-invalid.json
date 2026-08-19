@@ -1,0 +1,16 @@
+{
+    "status": 422,
+    "body": {
+        "errors": [
+            "The search type field is required.",
+            "The departure field is required.",
+            "The destination field is required.",
+            "The when field is required.",
+            "The adults field is required.",
+            "The booking fields field is required.",
+            "The booking fields.username field is required when booking fields.email address is not present.",
+            "The booking fields.email address field is required when booking fields.username is not present.",
+            "The booking fields.password field is required."
+        ]
+    }
+}

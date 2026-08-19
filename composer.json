@@ -1,0 +1,58 @@
+{
+    "$schema": "https://getcomposer.org/schema.json",
+    "name": "systemsxteam/bridge-php-sdk",
+    "description": "PHP SDK for the Bridge browser-automation API.",
+    "type": "library",
+    "license": "proprietary",
+    "keywords": [
+        "bridge",
+        "browser-automation",
+        "laravel"
+    ],
+    "require": {
+        "php": "^8.4",
+        "illuminate/http": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.24",
+        "orchestra/testbench": "^10.0|^11.0",
+        "pestphp/pest": "^4.0|^5.0",
+        "pestphp/pest-plugin-laravel": "^4.0|^5.0",
+        "phpstan/phpstan": "^2.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "SystemsX\\Bridge\\": "src/"
+        },
+        "files": [
+            "src/helpers.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SystemsX\\Bridge\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "pint",
+        "test": "pest",
+        "test:lint": "pint --test",
+        "test:types": "phpstan"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "SystemsX\\Bridge\\BridgeServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

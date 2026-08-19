@@ -1,0 +1,26 @@
+{
+    "status": 422,
+    "body": {
+        "message": "The type field is required. (and 5 more errors)",
+        "errors": {
+            "type": [
+                "The type field is required."
+            ],
+            "bookingReference": [
+                "The booking reference field is required."
+            ],
+            "bookingFields": [
+                "The booking fields field is required."
+            ],
+            "bookingFields.username": [
+                "The booking fields.username field is required when booking fields.email address is not present."
+            ],
+            "bookingFields.email_address": [
+                "The booking fields.email address field is required when booking fields.username is not present."
+            ],
+            "bookingFields.password": [
+                "The booking fields.password field is required."
+            ]
+        }
+    }
+}

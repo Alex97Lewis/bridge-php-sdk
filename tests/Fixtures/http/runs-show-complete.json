@@ -1,0 +1,21 @@
+{
+    "status": 200,
+    "body": {
+        "hash": "5641afaba5ae5cf60ac9ae21cafaf2ae",
+        "status": "complete",
+        "progress": "in_progress",
+        "provider": "tui",
+        "reference": "cbe921d8-1cdb-33f0-92db-a8a4dcb8eaf7",
+        "organisation_name": "Expedia Group",
+        "agent_name": "Peter Jones",
+        "result": {
+            "reference": "12345678"
+        },
+        "error": null,
+        "fatal": false,
+        "can_retry": true,
+        "finished_at": null,
+        "created_at": "2026-08-18T10:58:55.000000Z",
+        "updated_at": "2026-08-18T15:56:16.000000Z"
+    }
+}

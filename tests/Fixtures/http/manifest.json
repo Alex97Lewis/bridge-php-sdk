@@ -1,0 +1,544 @@
+{
+    "status": 200,
+    "body": {
+        "api_version": 1,
+        "playbooks": {
+            "booking": [
+                "cl",
+                "jet2",
+                "msc",
+                "pc",
+                "po",
+                "royalcaribbean",
+                "tui"
+            ],
+            "schema": [
+                "cl",
+                "easyjet",
+                "jet2",
+                "msc",
+                "pc",
+                "po",
+                "royalcaribbean",
+                "tui"
+            ],
+            "search": [
+                "cl",
+                "easyjet",
+                "jet2",
+                "msc",
+                "pc",
+                "po",
+                "royalcaribbean",
+                "tui"
+            ]
+        },
+        "actions": [
+            {
+                "type": "navigate",
+                "label": "Navigate",
+                "description": "Open a URL in the browser.",
+                "category": "navigation",
+                "icon": "globe",
+                "inputs": {
+                    "url": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": "https://example.com",
+                        "description": "Absolute URL to load.",
+                        "bindable": true
+                    },
+                    "headers": {
+                        "type": "json",
+                        "required": false,
+                        "placeholder": "{\"X-Language-Code\": \"en\"}",
+                        "description": "Extra request headers. Some providers serve their JSON only when asked for it a particular way.",
+                        "bindable": true
+                    },
+                    "reload_session": {
+                        "type": "boolean",
+                        "required": false,
+                        "description": "Attempt to reload previous session from credentials",
+                        "bindable": false
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "click",
+                "label": "Click",
+                "description": "Click an element by CSS selector, waiting for it to appear first.",
+                "category": "interaction",
+                "icon": "mouse-pointer-click",
+                "inputs": {
+                    "selector": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": "#submit-button",
+                        "bindable": true
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "required": false,
+                        "default": 5000,
+                        "description": "How long to wait for the element, in milliseconds. 0 clicks immediately."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "input",
+                "label": "Type Text",
+                "description": "Type text into an input matched by a CSS selector.",
+                "category": "interaction",
+                "icon": "keyboard",
+                "inputs": {
+                    "selector": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": "input[name=\"email\"]",
+                        "bindable": true
+                    },
+                    "value": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": "Text to type",
+                        "bindable": true
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "wait_for_element",
+                "label": "Wait for Element",
+                "description": "Wait until a selector appears on the page.",
+                "category": "control",
+                "icon": "hourglass",
+                "inputs": {
+                    "selector": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": ".results",
+                        "bindable": true
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "required": false,
+                        "default": 30000,
+                        "description": "Timeout in milliseconds."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "sleep",
+                "label": "Sleep",
+                "description": "Pause execution for a number of milliseconds.",
+                "category": "control",
+                "icon": "timer",
+                "inputs": {
+                    "duration": {
+                        "type": "number",
+                        "required": true,
+                        "default": 1000,
+                        "description": "Milliseconds to wait."
+                    }
+                },
+                "outputs": [
+                    "success"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "execute_script",
+                "label": "Execute Script",
+                "description": "Run a JavaScript snippet in the page context.",
+                "category": "scripting",
+                "icon": "code",
+                "inputs": {
+                    "script": {
+                        "type": "textarea",
+                        "required": true,
+                        "placeholder": "return document.title;",
+                        "bindable": true
+                    },
+                    "store_as": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "result",
+                        "description": "Context key to store the script return value."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "result"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "screenshot",
+                "label": "Screenshot",
+                "description": "Capture the viewport. The runner also captures one on any step where \"take screenshot\" is checked.",
+                "category": "extraction",
+                "icon": "camera",
+                "inputs": {
+                    "name": {
+                        "type": "string",
+                        "required": false,
+                        "default": "capture",
+                        "placeholder": "capture"
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "collect",
+                "label": "Collect",
+                "description": "Scrape structured data from the current page. Sub-items declare what to collect; the result is exposed as separate data outputs and stored in the output context.",
+                "category": "data",
+                "icon": "database",
+                "inputs": {
+                    "hidden_key": {
+                        "type": "string",
+                        "placeholder": "Optional namespace prefix for keys",
+                        "description": "When set, scoop keys (inputs/divs/tables/etc.) are prefixed with this value.",
+                        "bindable": true
+                    },
+                    "items": {
+                        "type": "list",
+                        "default": [],
+                        "description": "Sub-collectors: each row picks a type and its parameters."
+                    },
+                    "sections": {
+                        "type": "list",
+                        "default": [],
+                        "description": "Which page scoops to run: inputs, divs, tables, tables_plus, checks. Empty runs all of them. Each is a full-document walk, so ask for what you read."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "content",
+                    "inputs",
+                    "divs",
+                    "tables",
+                    "tables_plus",
+                    "checks",
+                    "sniff"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "get_text",
+                "label": "Get Text",
+                "description": "Read the text content of an element and store it in context.",
+                "category": "extraction",
+                "icon": "type",
+                "inputs": {
+                    "selector": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": ".headline",
+                        "bindable": true
+                    },
+                    "store_as": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "headline",
+                        "description": "Output context key to store the value under."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "text"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "get_page_url",
+                "label": "Get Page URL",
+                "description": "Read the page's current URL, after any redirects.",
+                "category": "extraction",
+                "icon": "link",
+                "inputs": {
+                    "store_as": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "landed_on",
+                        "description": "Output context key to store the value under."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "url"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "get_page_content",
+                "label": "Get Page Content",
+                "description": "Read the page's HTML.",
+                "category": "extraction",
+                "icon": "code",
+                "inputs": {
+                    "max_length": {
+                        "type": "number",
+                        "required": false,
+                        "default": 2097152,
+                        "description": "Truncate the HTML to this many characters. Truncation is reported in the output."
+                    },
+                    "store_as": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "page_html",
+                        "description": "Output context key to store the value under."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "content"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "can_see_text",
+                "label": "Can See Text",
+                "description": "Whether a phrase appears in the page's visible text.",
+                "category": "extraction",
+                "icon": "search",
+                "inputs": {
+                    "text": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": "Username / Password incorrect",
+                        "bindable": true
+                    },
+                    "case_sensitive": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Match the phrase exactly as given."
+                    },
+                    "store_as": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "login_failed",
+                        "description": "Output context key to store the boolean under."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "seen"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "restore_session",
+                "label": "Restore session",
+                "description": "Give the browser cookies and localStorage captured by an earlier run.",
+                "category": "session",
+                "icon": "key",
+                "inputs": {
+                    "session": {
+                        "type": "json",
+                        "required": true,
+                        "description": "A session as a cookie playbook returned it: cookies, localStorage and the URL it came from."
+                    },
+                    "cookies": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Set the cookies. Do this before navigating."
+                    },
+                    "storage": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Write localStorage. Only possible once a page from the session's own origin is open."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "wait_for_condition",
+                "label": "Wait for Condition",
+                "description": "Wait until a JavaScript expression evaluates truthy in the page.",
+                "category": "control",
+                "icon": "hourglass",
+                "inputs": {
+                    "script": {
+                        "type": "string",
+                        "required": true,
+                        "placeholder": "document.querySelectorAll(\".result\").length > 0",
+                        "description": "A JavaScript expression. Wrap a multi-statement body in an IIFE.",
+                        "bindable": true
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "required": false,
+                        "default": 30000,
+                        "description": "Timeout in milliseconds."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            }
+        ],
+        "providers": {
+            "jet2": {
+                "playbooks": [
+                    "booking",
+                    "search"
+                ],
+                "booking_fields": {
+                    "lastName": {
+                        "required": true
+                    },
+                    "dateOfBirth": {
+                        "required": true
+                    }
+                }
+            }
+        },
+        "limits": {
+            "run_timeout_seconds": 300,
+            "browser_pool_size": 3,
+            "max_batch_steps": 50,
+            "max_sessions_per_key": 1,
+            "session_ttl_seconds": 600
+        }
+    }
+}

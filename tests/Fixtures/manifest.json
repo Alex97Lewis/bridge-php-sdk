@@ -1,0 +1,71 @@
+{
+    "api_version": 1,
+    "playbooks": {
+        "booking": [
+            "cl",
+            "jet2",
+            "msc",
+            "pc",
+            "po",
+            "royalcaribbean",
+            "tui"
+        ],
+        "schema": [
+            "cl",
+            "easyjet",
+            "jet2",
+            "msc",
+            "pc",
+            "po",
+            "royalcaribbean",
+            "tui"
+        ],
+        "search": [
+            "cl",
+            "easyjet",
+            "jet2",
+            "msc",
+            "pc",
+            "po",
+            "royalcaribbean",
+            "tui"
+        ]
+    },
+    "actions": {
+        "can_see_text": [
+            "text"
+        ],
+        "click": [
+            "selector"
+        ],
+        "collect": [],
+        "execute_script": [
+            "script"
+        ],
+        "get_page_content": [],
+        "get_page_url": [],
+        "get_text": [
+            "selector"
+        ],
+        "input": [
+            "selector",
+            "value"
+        ],
+        "navigate": [
+            "url"
+        ],
+        "restore_session": [
+            "session"
+        ],
+        "screenshot": [],
+        "sleep": [
+            "duration"
+        ],
+        "wait_for_condition": [
+            "script"
+        ],
+        "wait_for_element": [
+            "selector"
+        ]
+    }
+}
