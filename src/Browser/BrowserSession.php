@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SystemsX\Bridge\Browser;
 
-use Illuminate\Support\Facades\Log;
 use SystemsX\Bridge\Data\ScrapeResult;
 use SystemsX\Bridge\Exceptions\BridgeException;
 use SystemsX\Bridge\Exceptions\StepFailedException;
@@ -37,17 +36,6 @@ use SystemsX\Bridge\Http\Transport;
 final class BrowserSession
 {
     private readonly StepQueue $queue;
-
-    /**
-     * Set by restoreSession() and cleared by the next navigate().
-     *
-     * Restoring is two steps either side of a navigation: cookies must go in before
-     * the request that carries them, and localStorage can only be written once a page
-     * from the session's own origin is open — there is no origin on about:blank. A
-     * caller writing `restoreSession($key)->navigate($url)` has no way to know that, so
-     * it is done here.
-     */
-    private ?string $pendingStorageKey = null;
 
     /**
      * The context accumulated by the last flush, so collect() and friends can read
@@ -98,17 +86,6 @@ final class BrowserSession
             'headers' => $headers === [] ? null : json_encode($headers),
         ], static fn (mixed $value): bool => $value !== null)));
 
-        // The second half of a restore, now that there is an origin to write into.
-        if ($this->pendingStorageKey !== null) {
-            $this->queue(PendingStep::from('restore_session', [
-                'session_key' => $this->pendingStorageKey,
-                'cookies' => false,
-                'storage' => true,
-            ]));
-
-            $this->pendingStorageKey = null;
-        }
-
         return $this;
     }
 
@@ -155,21 +132,15 @@ final class BrowserSession
     /**
      * Restore a session stored earlier with storeSession().
      *
-     * Expands into two steps, either side of the next navigate() — see
-     * $pendingStorageKey. Calling this without a following navigate() restores the
-     * cookies only, which is why flush() complains about it.
+     * One step, and it belongs before the navigation that should carry the session.
+     * It used to be two, either side of the navigate, because localStorage cannot be
+     * written until a page from the session's own origin is open — but that is a
+     * property of one browser driver, and the server's drivers now each hold their
+     * own restore back until they can complete it. A caller no longer pays for it.
      */
     public function restoreSession(string $key): self
     {
-        $this->queue(PendingStep::from('restore_session', [
-            'session_key' => $key,
-            'cookies' => true,
-            'storage' => false,
-        ]));
-
-        $this->pendingStorageKey = $key;
-
-        return $this;
+        return $this->queue(PendingStep::from('restore_session', ['session_key' => $key]));
     }
 
     /*
@@ -311,21 +282,6 @@ final class BrowserSession
      */
     public function flush(): array
     {
-        if ($this->pendingStorageKey !== null) {
-            // Cookies were restored and localStorage never was, because nothing was
-            // navigated afterwards. Logged rather than thrown: a cookies-only restore
-            // is legitimate for a site that keeps nothing in localStorage, so this is
-            // not an error — but a caller one navigate() away from a working session
-            // would otherwise spend a while wondering why it is signed out.
-            Log::warning(
-                'Bridge: restoreSession() was flushed without a following navigate(), so only cookies were restored. '
-                .'localStorage can only be written once a page from the session\'s own origin is open.',
-                ['session' => $this->token],
-            );
-
-            $this->pendingStorageKey = null;
-        }
-
         if ($this->queue->isEmpty()) {
             return $this->output;
         }
@@ -411,11 +367,6 @@ final class BrowserSession
      */
     private function send(array $steps): array
     {
-        if ($this->pendingStorageKey !== null && ! $this->hasNavigate($steps)) {
-            // Left set on purpose: a later navigate() in the same session can still
-            // complete the restore, so this is only a warning once the caller stops.
-        }
-
         $payload = array_map(static fn (PendingStep $step): array => $step->toPayload(), $steps);
 
         // Retry::Never — a batch that timed out after its click landed has already
@@ -455,19 +406,5 @@ final class BrowserSession
         $this->lastOutput = is_array($last['output'] ?? null) ? $last['output'] : [];
 
         return $this->output;
-    }
-
-    /**
-     * @param  list<PendingStep>  $steps
-     */
-    private function hasNavigate(array $steps): bool
-    {
-        foreach ($steps as $step) {
-            if ($step->action === 'navigate') {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

@@ -315,12 +315,12 @@ $url = $fresh->restoreSession($key)
     ->getPageUrl();          // redirected away from the login page
 ```
 
-`restoreSession()` expands into two server steps either side of the next
-`navigate()`. That is not an implementation detail you can ignore: cookies must go in
-before the request that carries them, and localStorage can only be written once a
-page from the session's own origin is open, because `about:blank` has no origin. A
-single restore before a navigate would silently drop localStorage. Restoring without
-a following `navigate()` logs a warning.
+Call `restoreSession()` before the `navigate()` that should carry the session —
+cookies set after the request has gone out are cookies that request did not carry.
+It is one step. It used to be two, either side of the navigate, because one of the
+server's browser drivers cannot write localStorage until a page from the session's
+own origin is open; each driver now holds that half of the restore back until it
+can complete it, so callers no longer pay for it.
 
 ### Reconnecting
 

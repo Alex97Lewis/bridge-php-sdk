@@ -224,9 +224,9 @@ test('it scrapes the page a session has already signed in to', function (): void
 /**
  * The cross-process case: a stored session key, a fresh browser, no login.
  *
- * The restore is two steps either side of the navigation — cookies before the
- * request that carries them, localStorage only once a page from that origin is
- * open — and the order is the whole correctness of it.
+ * The restore goes before the navigation that carries it, and is one step: the
+ * server's driver owns the rest of the ordering, including the localStorage half a
+ * CDP browser cannot write until a page from that origin is open.
  */
 test('it scrapes a restored session without signing in again', function (): void {
     $fake = Bridge::fake()->scrapes(['markdown' => '# Report 43']);
@@ -239,9 +239,7 @@ test('it scrapes a restored session without signing in again', function (): void
 
     expect($page->markdown)->toBe('# Report 43');
 
-    $fake->assertDroveInOrder($browser->token, [
-        'restore_session', 'navigate', 'restore_session', 'scrape',
-    ]);
+    $fake->assertDroveInOrder($browser->token, ['restore_session', 'navigate', 'scrape']);
 
     expect($fake->batchCount($browser->token))->toBe(1);
 });

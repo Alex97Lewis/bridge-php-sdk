@@ -209,12 +209,16 @@ test('it stores a session and gets a key back', function (): void {
 });
 
 /**
- * The trap this API exists to hide. Cookies must go in before the request that carries
- * them; localStorage can only be written once a page from the session's own origin is
- * open, because about:blank has no origin. So a single restore before a navigate would
- * silently drop localStorage — and the sketch was written that way.
+ * One step, and it goes before the navigate that should carry the session.
+ *
+ * It used to be two, either side of the navigate: cookies must go in before the
+ * request that carries them, and localStorage can only be written once a page from
+ * the session's own origin is open, because about:blank has no origin. That is one
+ * browser driver's constraint, and the server's drivers each hold their own restore
+ * back until they can finish it — so a caller no longer pays for it, and cannot get
+ * the order wrong on the driver's behalf.
  */
-test('restoring a session expands to two steps either side of the navigate', function (): void {
+test('restoring a session is one step before the navigate', function (): void {
     $bridge = Bridge::fake();
 
     $browser = bridge()->spawn();
@@ -223,17 +227,15 @@ test('restoring a session expands to two steps either side of the navigate', fun
         ->navigate('https://provider.test/login')
         ->close();
 
-    $bridge->assertDroveInOrder($browser->token, ['restore_session', 'navigate', 'restore_session']);
+    $bridge->assertDroveInOrder($browser->token, ['restore_session', 'navigate']);
 
     $steps = $bridge->stepsFor($browser->token);
 
-    // Cookies first, before anything is navigated.
-    expect($steps[0]['values']['cookies'])->toBeTrue()
-        ->and($steps[0]['values']['storage'])->toBeFalse()
-        // localStorage second, now that there is an origin.
-        ->and($steps[2]['values']['cookies'])->toBeFalse()
-        ->and($steps[2]['values']['storage'])->toBeTrue()
-        ->and($steps[2]['values']['session_key'])->toBe('ss_key');
+    expect($steps[0]['values']['session_key'])->toBe('ss_key')
+        // The halves are the driver's business now, so the vocabulary no longer
+        // carries a way to ask for one of them.
+        ->and($steps[0]['values'])->not->toHaveKey('cookies')
+        ->and($steps[0]['values'])->not->toHaveKey('storage');
 });
 
 /**
@@ -251,27 +253,17 @@ test('a restore names a key and never carries cookies', function (): void {
 });
 
 /**
- * A restore with nothing navigated afterwards has restored cookies only. Logged rather
- * than thrown — a site that keeps nothing in localStorage is fine that way — but not
- * silent, because the caller is one navigate() from a working session and would
- * otherwise spend a while wondering why it is signed out.
+ * A restore is complete on its own now, so there is nothing left to warn about: the
+ * driver applies whichever half it can and finishes the rest when it can.
  */
-test('restoring without navigating afterwards is logged', function (): void {
-    Bridge::fake();
+test('restoring without navigating afterwards is not a problem', function (): void {
+    $bridge = Bridge::fake();
     Log::spy();
 
-    bridge()->spawn()->restoreSession('ss_key')->flush();
+    $browser = bridge()->spawn();
+    $browser->restoreSession('ss_key')->flush();
 
-    Log::shouldHaveReceived('warning')
-        ->withArgs(fn (string $message): bool => str_contains($message, 'without a following navigate'))
-        ->once();
-});
-
-test('a restore followed by a navigate logs nothing', function (): void {
-    Bridge::fake();
-    Log::spy();
-
-    bridge()->spawn()->restoreSession('ss_key')->navigate('https://provider.test')->close();
+    $bridge->assertDroveInOrder($browser->token, ['restore_session']);
 
     Log::shouldNotHaveReceived('warning');
 });
