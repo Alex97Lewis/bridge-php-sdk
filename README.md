@@ -170,8 +170,34 @@ search results page — which is the common case behind a login.
 it:
 
 ```php
-$page = $browser->navigate($url)->scrape(includeHtml: false);
+$page = $browser->scrape($url, includeHtml: false);
 ```
+
+### Following links on one browser
+
+`bridge()->scrape()` leases a browser, uses it once and destroys it, so walking ten
+pages that way is ten cold browser starts. To follow links out of a result, spawn a
+browser once and scrape from it — the same `scrape()`, on the browser you already
+hold:
+
+```php
+$browser = bridge()->spawn();
+
+try {
+    $index = $browser->scrape('https://example.com/');
+
+    foreach ($index->urls() as $url) {
+        $page = $browser->scrape($url);
+
+        // ... do something with $page->markdown ...
+    }
+} finally {
+    $browser->close();
+}
+```
+
+Each `scrape($url)` is a single step: it navigates and reads in one action, on the one
+lease. Use `$index->internalLinks()` rather than `urls()` to stay on the same host.
 
 ### Scraping behind a login
 
@@ -191,14 +217,16 @@ try {
         ->click('button[type=submit]')
         ->waitFor('.dashboard');
 
-    $page = $browser->navigate('https://provider.test/reports/42')->scrape();
+    $page = $browser->scrape('https://provider.test/reports/42');
 } finally {
     $browser?->close();
 }
 ```
 
 `scrape()` is a read, so it flushes: the whole chain above is **one** request, and the
-scrape runs against the page the login produced.
+scrape runs against the page the login produced. Call `$browser->scrape()` with no URL
+to read whatever page the browser is already on, which is what you want when the
+sign-in itself landed you there.
 
 ### Signing in once and scraping later
 
@@ -217,7 +245,7 @@ $browser->close();
 $browser = bridge()->spawn();
 
 try {
-    $page = $browser->restoreSession($key)->navigate($url)->scrape();
+    $page = $browser->restoreSession($key)->scrape($url);
 } finally {
     $browser->close();
 }
@@ -429,9 +457,20 @@ $fake->assertScraped('https://example.com/');
 ```
 
 `scrapes()` scripts both ways in, so a test does not have to know whether the code under
-test uses `bridge()->scrape()` or `$browser->...->scrape()`. Pass a URL to script one
-page only. A scrape driven on a session is a step, so assert it as one —
-`assertDrove($token, 'scrape')`. `failsScrape()` covers the unreadable page.
+test uses `bridge()->scrape()` or `$browser->scrape()`. Pass a URL to script one page
+only — which is what a test that walks links wants, so each hop answers with its own
+page:
+
+```php
+$fake = Bridge::fake()
+    ->scrapes(['title' => 'Index', 'links' => [['url' => 'https://example.com/one']]], 'https://example.com/')
+    ->scrapes(['title' => 'One'], 'https://example.com/one');
+```
+
+`assertScraped($url)` covers a session scrape too, as long as it was given a URL. One
+driven on the page a session already sat on has no URL to record, so assert it as the
+step it is — `assertDrove($token, 'scrape')`. `failsScrape()` covers the unreadable
+page.
 
 ## Development
 

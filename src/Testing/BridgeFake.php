@@ -98,7 +98,8 @@ final class BridgeFake implements Transport
     private ?string $failingScrape = null;
 
     /**
-     * URLs bridge()->scrape() was called with, in order.
+     * URLs a scrape was called with, in order — the one-shot's, and a session
+     * scrape's when it carried one.
      *
      * @var list<string>
      */
@@ -381,10 +382,11 @@ final class BridgeFake implements Transport
     }
 
     /**
-     * Assert a page was scraped through bridge()->scrape().
+     * Assert a page was scraped, either way in.
      *
-     * A scrape driven on a session is a step, so assert that with
-     * assertDrove($token, 'scrape') instead.
+     * A session scrape is recorded here too when it was given a URL. One driven on
+     * the page a session already sat on has no URL to record, so assert that with
+     * assertDrove($token, 'scrape').
      */
     public function assertScraped(?string $url = null): self
     {
@@ -604,6 +606,40 @@ final class BridgeFake implements Transport
     }
 
     /**
+     * What a step answers with.
+     *
+     * Only `scrape` reads its values, and only because it may carry the URL it is
+     * being sent to. A test walking links wants each hop to answer with its own
+     * page, the way the real thing does — otherwise every scrape in the session
+     * returns whichever page was scripted last, and a test that follows a link
+     * passes while asserting nothing.
+     *
+     * The URL is recorded here too, so assertScraped() covers a scrape driven on a
+     * session as well as the one-shot.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    private function stepOutputFor(string $action, array $values): array
+    {
+        if ($action !== 'scrape') {
+            return $this->stepOutput[$action] ?? [];
+        }
+
+        $url = is_string($values['url'] ?? null) ? $values['url'] : null;
+
+        if ($url !== null) {
+            $this->scraped[] = $url;
+        }
+
+        // A page scripted for this URL wins; otherwise whatever scrapes() was last
+        // told, which is what a test with one page and no URL is relying on.
+        return ($url === null ? null : ($this->scrapes[$url] ?? null))
+            ?? $this->stepOutput[$action]
+            ?? [];
+    }
+
+    /**
      * Run a batch, recording the steps and answering each from the script.
      *
      * Reading steps answer from answers(); everything else succeeds with nothing. The
@@ -639,7 +675,7 @@ final class BridgeFake implements Transport
                 'action' => $action,
                 'success' => $failure === null,
                 'exit_port' => $failure === null ? 'success' : 'failed',
-                'output' => $failure === null ? ($this->stepOutput[$action] ?? []) : [],
+                'output' => $failure === null ? $this->stepOutputFor($action, $values) : [],
                 'error' => $failure,
             ];
 

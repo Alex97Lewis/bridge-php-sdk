@@ -189,12 +189,12 @@ test('it drops a link with no usable url', function (): void {
 */
 
 /**
- * The reason ScrapeAction reads the current page rather than taking a URL.
+ * The reason ScrapeAction reads the current page when it is handed no URL.
  *
  * Everything queued before the scrape — the sign-in and the navigation — is sent
  * with it in one request, so the scrape runs against the page the login produced.
- * A scrape that took its own URL could not do this: it would arrive on a fresh
- * browser and be handed the sign-in form.
+ * bridge()->scrape() cannot do this: it brings its own browser and would be handed
+ * the sign-in form.
  */
 test('it scrapes the page a session has already signed in to', function (): void {
     $fake = Bridge::fake()->scrapes(['title' => 'Dashboard', 'markdown' => '# Dashboard']);
@@ -260,6 +260,100 @@ test('a session scrape passes a max length through', function (): void {
     $browser->navigate('https://provider.test/page')->scrape(maxLength: 1024);
 
     $fake->assertDrove($browser->token, 'scrape', fn (array $values): bool => $values['max_length'] === 1024);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Walking a site on one browser
+|--------------------------------------------------------------------------
+|
+| Handed a URL, a session scrape goes there and reads it — one step, on the
+| browser the session already holds. That is what makes following links out of a
+| result cheap: bridge()->scrape() leases and destroys a browser per call, so
+| walking ten pages that way is ten cold browsers.
+|
+*/
+
+test('a session scrape goes to the url it is given', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'Article', 'markdown' => '# Article']);
+
+    $browser = bridge()->spawn();
+    $page = $browser->scrape('https://example.com/article');
+
+    expect($page->title)->toBe('Article');
+
+    // One step, not a navigate and then a scrape: the action owns the navigation
+    // so that it can turn request blocking off first, which only takes effect on
+    // the next load.
+    $fake->assertDroveInOrder($browser->token, ['scrape']);
+    $fake->assertDrove(
+        $browser->token,
+        'scrape',
+        fn (array $values): bool => $values['url'] === 'https://example.com/article',
+    );
+});
+
+test('it reads the current page when given no url', function (): void {
+    $fake = Bridge::fake()->scrapes(['markdown' => '# Here']);
+
+    $browser = bridge()->spawn();
+    $browser->navigate('https://example.com/')->scrape();
+
+    $fake->assertDrove($browser->token, 'scrape', fn (array $values): bool => ! array_key_exists('url', $values));
+});
+
+/**
+ * The whole point of the parameter: take a link off one result and scrape it, on
+ * the browser already in hand.
+ */
+test('it follows a link out of one scrape into the next on the same browser', function (): void {
+    $fake = Bridge::fake()
+        ->scrapes([
+            'title' => 'Index',
+            'markdown' => '# Index',
+            'links' => [
+                ['url' => 'https://example.com/one', 'text' => 'One', 'internal' => true, 'rel' => null],
+            ],
+        ], 'https://example.com/')
+        ->scrapes(['title' => 'One', 'markdown' => '# One'], 'https://example.com/one');
+
+    $browser = bridge()->spawn();
+
+    $index = $browser->scrape('https://example.com/');
+    $followed = $browser->scrape($index->urls()[0]);
+
+    expect($index->title)->toBe('Index')
+        ->and($followed->title)->toBe('One');
+
+    // Two reads, so two batches — but one browser, and one lease.
+    $spawns = array_filter(
+        $fake->calls(),
+        fn (array $call): bool => $call['method'] === 'POST' && $call['path'] === 'browsers',
+    );
+
+    expect($fake->batchCount($browser->token))->toBe(2)
+        ->and($spawns)->toHaveCount(1);
+
+    $fake->assertDroveInOrder($browser->token, ['scrape', 'scrape']);
+});
+
+/**
+ * A URL on the scrape does not cost the queue: anything already waiting still goes
+ * ahead of it, in the same request. So a restored session is still applied before
+ * the page it is meant to authenticate is fetched.
+ */
+test('a queued restore still runs before a scrape that carries its own url', function (): void {
+    $fake = Bridge::fake()->scrapes(['markdown' => '# Report 44']);
+
+    $browser = bridge()->spawn();
+
+    $page = $browser->restoreSession('ss_fake-key')->scrape('https://provider.test/reports/44');
+
+    expect($page->markdown)->toBe('# Report 44');
+
+    $fake->assertDroveInOrder($browser->token, ['restore_session', 'scrape']);
+
+    expect($fake->batchCount($browser->token))->toBe(1);
 });
 
 test('the fake records what was scraped through the one-shot', function (): void {

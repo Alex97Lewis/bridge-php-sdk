@@ -198,26 +198,41 @@ final class BrowserSession
     }
 
     /**
-     * Read this page as a document.
+     * Read a page as a document, on the browser this session already holds.
+     *
+     * Pass a URL to go there first; pass nothing to read the page the session is
+     * already on. Both keep the same browser, so a caller can walk from one page
+     * to the next on one lease — following a link out of one scrape into the next:
+     *
+     *     $browser = bridge()->spawn();
+     *
+     *     $page = $browser->scrape('https://example.com/');
+     *     $next = $browser->scrape($page->urls()[0]);
+     *
+     *     $browser->close();
      *
      * A read, so it flushes: everything queued before it — the sign-in, the
      * navigation — runs first, in the same request, and the scrape sees the page
      * they produced. That is what makes this the way to scrape behind a login,
-     * where bridge()->scrape() cannot be: that one brings its own browser and
-     * would arrive at the sign-in form.
+     * where bridge()->scrape() cannot be: that one brings its own browser for
+     * every call and would arrive at the sign-in form.
      *
-     *     $page = $browser->restoreSession($key)->navigate($url)->scrape();
-     *     $page->markdown;
+     *     $page = $browser->restoreSession($key)->scrape($url);
      *
+     * @param  string|null  $url  Load this first. Null reads the current page.
      * @param  int|null  $maxLength  Characters of HTML to read before truncating.
      * @param  bool  $includeHtml  False to leave the raw HTML out of the response.
      *                             It is larger than everything else here put
      *                             together, and a caller reading the markdown and
      *                             the links should not have to receive it.
      */
-    public function scrape(?int $maxLength = null, bool $includeHtml = true): ScrapeResult
+    public function scrape(?string $url = null, ?int $maxLength = null, bool $includeHtml = true): ScrapeResult
     {
         $values = [];
+
+        if ($url !== null) {
+            $values['url'] = $url;
+        }
 
         if ($maxLength !== null) {
             $values['max_length'] = $maxLength;
