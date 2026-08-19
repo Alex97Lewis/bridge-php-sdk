@@ -407,6 +407,60 @@
                 ]
             },
             {
+                "type": "scrape",
+                "label": "Scrape",
+                "description": "Read the current page as a document: its title, every link on it, its rendered HTML, and its readable content as markdown.",
+                "category": "extraction",
+                "icon": "file-text",
+                "inputs": {
+                    "max_length": {
+                        "type": "number",
+                        "required": false,
+                        "default": 2097152,
+                        "description": "Truncate the page HTML to this many characters before reading it. Truncation is reported in the output.",
+                        "bindable": true
+                    },
+                    "include_html": {
+                        "type": "boolean",
+                        "required": false,
+                        "default": true,
+                        "description": "Whether to return the raw HTML. It is by far the largest field; turn it off when only the markdown and links are wanted.",
+                        "bindable": true
+                    },
+                    "max_links": {
+                        "type": "number",
+                        "required": false,
+                        "default": 500,
+                        "description": "Most links to return. Every link on the page is collected, navigation included.",
+                        "bindable": true
+                    },
+                    "store_as": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "page",
+                        "description": "Output context key to store the whole result under."
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "markdown",
+                    "links",
+                    "title",
+                    "html",
+                    "url"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
                 "type": "can_see_text",
                 "label": "Can See Text",
                 "description": "Whether a phrase appears in the page's visible text.",

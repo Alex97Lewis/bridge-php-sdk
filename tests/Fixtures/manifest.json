@@ -57,6 +57,7 @@
         "restore_session": [
             "session"
         ],
+        "scrape": [],
         "screenshot": [],
         "sleep": [
             "duration"

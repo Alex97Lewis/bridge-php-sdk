@@ -116,6 +116,10 @@ test('the manifest offers only remotely drivable actions', function (): void {
     expect($types)->toContain(
         'navigate', 'click', 'input', 'sleep', 'wait_for_element',
         'can_see_text', 'get_page_url', 'get_page_content', 'restore_session',
+        // scrape is the one that would fail most quietly: BrowserSession::scrape()
+        // is how a caller reads a page behind a login, and a non-remote action
+        // would take the whole batch down with it.
+        'scrape',
     );
 });
 
