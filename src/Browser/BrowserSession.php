@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace SystemsX\Bridge\Browser;
 
+use Illuminate\Support\Sleep;
 use SystemsX\Bridge\Browser\Concerns\DrivesRemoteBrowser;
 use SystemsX\Bridge\Exceptions\BridgeException;
+use SystemsX\Bridge\Exceptions\StepFailedException;
 use SystemsX\Bridge\Http\Retry;
 use SystemsX\Bridge\Http\Transport;
 
@@ -39,6 +41,12 @@ use SystemsX\Bridge\Http\Transport;
 final class BrowserSession
 {
     use DrivesRemoteBrowser;
+
+    /** Tries at opening a tab before a busy browser is reported as one. */
+    private const int OPEN_TAB_ATTEMPTS = 4;
+
+    /** Multiplied by the attempt number, so the wait grows a little each time. */
+    private const int OPEN_TAB_BACKOFF_MS = 120;
 
     /**
      * @param  int  $stepsTimeout  Seconds to allow a batch. Much longer than an ordinary
@@ -100,7 +108,7 @@ final class BrowserSession
         // has just made — so they would run on the new tab instead.
         $this->flush();
 
-        $output = $this->read('open_tab');
+        $output = $this->openTabOutput();
 
         $targetId = $output['target_id'] ?? null;
 
@@ -164,5 +172,40 @@ final class BrowserSession
         $this->flush();
 
         $this->transport->delete("browsers/{$this->token}");
+    }
+
+    /**
+     * Ask for a tab, waiting out a browser that is momentarily busy.
+     *
+     * Opening names no tab, so Bridge locks it against the session's own — and that
+     * lock refuses rather than queues. Several processes asking for a tab at the same
+     * moment would therefore have one succeed and the rest told the browser was busy,
+     * which is exactly what a caller fanning out to work in parallel does first.
+     *
+     * Opening a tab takes a fraction of a second, so waiting briefly and asking again
+     * is the right answer where failing is not. Only a busy refusal is retried;
+     * anything else — the tab limit, a driver that cannot hold a tab — is a real
+     * answer and is passed straight on.
+     *
+     * Better still is to open the tabs before fanning out, in one process, and hand a
+     * tab to each worker: nothing contends and nothing waits. See the README.
+     *
+     * @return array<string, mixed>
+     */
+    private function openTabOutput(): array
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $this->read('open_tab');
+            } catch (StepFailedException $failure) {
+                $busy = str_contains((string) $failure->reason, 'busy with another batch');
+
+                if (! $busy || $attempt >= self::OPEN_TAB_ATTEMPTS) {
+                    throw $failure;
+                }
+
+                Sleep::for(self::OPEN_TAB_BACKOFF_MS * $attempt)->milliseconds();
+            }
+        }
     }
 }

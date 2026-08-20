@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use SystemsX\Bridge\Bridge;
 use SystemsX\Bridge\Browser\BrowserTab;
 
@@ -417,4 +418,53 @@ test('one page that will not load does not lose the others', function (): void {
 
     // The first batch died on the first url, and the remainder went as a second.
     expect($fake->batchCount($browser->token))->toBe(2);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Opening a tab while the browser is busy
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * Opening names no tab, so Bridge locks it against the session's own tab — and that
+ * lock refuses rather than queues. Several workers asking for a tab at the same
+ * moment is the first thing a caller fanning out does, so a busy refusal is waited
+ * out rather than raised.
+ */
+test('it waits out a browser that is busy when asked for a tab', function (): void {
+    Sleep::fake();
+
+    $fake = Bridge::fake()->failsStepTimes('open_tab', 'This browser is busy with another batch.', 2);
+
+    $tab = bridge()->spawn()->onNewTab();
+
+    expect($tab->targetId)->toBe('tab_fake-1');
+
+    Sleep::assertSlept(fn (): bool => true, 2);
+    unset($fake);
+});
+
+test('it gives up on a browser that stays busy', function (): void {
+    Sleep::fake();
+
+    Bridge::fake()->failsStep('open_tab', 'This browser is busy with another batch.');
+
+    expect(fn () => bridge()->spawn()->onNewTab())
+        ->toThrow(SystemsX\Bridge\Exceptions\StepFailedException::class, 'busy with another batch');
+});
+
+/**
+ * Only a busy browser is worth waiting for. The tab limit is a real answer and
+ * retrying it would just spend four requests arriving at the same place.
+ */
+test('it does not wait out a refusal it cannot fix', function (): void {
+    Sleep::fake();
+
+    Bridge::fake()->failsStep('open_tab', 'This browser already has 10 tabs open, its limit of 10.');
+
+    expect(fn () => bridge()->spawn()->onNewTab())
+        ->toThrow(SystemsX\Bridge\Exceptions\StepFailedException::class, 'its limit of 10');
+
+    Sleep::assertNeverSlept();
 });
