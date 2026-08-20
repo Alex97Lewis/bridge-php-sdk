@@ -38,6 +38,7 @@
         "click": [
             "selector"
         ],
+        "close_tab": [],
         "collect": [],
         "execute_script": [
             "script"
@@ -54,6 +55,7 @@
         "navigate": [
             "url"
         ],
+        "open_tab": [],
         "restore_session": [
             "session"
         ],

@@ -413,6 +413,13 @@
                 "category": "extraction",
                 "icon": "file-text",
                 "inputs": {
+                    "url": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "https://example.com/article",
+                        "description": "Load this URL first, then read it. Omit to read the page the browser is already on.",
+                        "bindable": true
+                    },
                     "max_length": {
                         "type": "number",
                         "required": false,
@@ -511,16 +518,6 @@
                         "type": "json",
                         "required": true,
                         "description": "A session as a cookie playbook returned it: cookies, localStorage and the URL it came from."
-                    },
-                    "cookies": {
-                        "type": "boolean",
-                        "default": true,
-                        "description": "Set the cookies. Do this before navigating."
-                    },
-                    "storage": {
-                        "type": "boolean",
-                        "default": true,
-                        "description": "Write localStorage. Only possible once a page from the session's own origin is open."
                     }
                 },
                 "outputs": [
@@ -528,6 +525,58 @@
                     "failed"
                 ],
                 "data_outputs": [],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "open_tab",
+                "label": "Open Tab",
+                "description": "Open a new tab on this browser and work in it. Answers with the tab id, which addresses it again later.",
+                "category": "session",
+                "icon": "plus-square",
+                "inputs": [],
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "target_id"
+                ],
+                "remote": true,
+                "accepts_from": [
+                    "*"
+                ],
+                "connects_to": [
+                    "*"
+                ]
+            },
+            {
+                "type": "close_tab",
+                "label": "Close Tab",
+                "description": "Close one tab. The browser and its other tabs carry on. Leave the id empty to close the tab this batch is working in.",
+                "category": "session",
+                "icon": "x-square",
+                "inputs": {
+                    "target_id": {
+                        "type": "string",
+                        "required": false,
+                        "placeholder": "defaults to the current tab",
+                        "description": "Tab to close, as answered by open_tab. Empty closes the one being driven.",
+                        "bindable": true
+                    }
+                },
+                "outputs": [
+                    "success",
+                    "failed"
+                ],
+                "data_outputs": [
+                    "target_id"
+                ],
                 "remote": true,
                 "accepts_from": [
                     "*"
@@ -591,6 +640,7 @@
             "run_timeout_seconds": 300,
             "browser_pool_size": 3,
             "max_batch_steps": 50,
+            "max_tabs_per_session": 10,
             "max_sessions_per_key": 1,
             "session_ttl_seconds": 600
         }
