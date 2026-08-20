@@ -29,6 +29,15 @@ use SystemsX\Bridge\Http\Transport;
 final class BridgeFake implements Transport
 {
     /**
+     * Where steps that named no tab are filed.
+     *
+     * A session does not know which tab it spawned with until Bridge tells it, and
+     * this fake deliberately does not tell it — see runSteps() — so a session's steps
+     * stay under this key for the whole of a test.
+     */
+    private const string DEFAULT_TAB = 'default';
+
+    /**
      * Every call made, in order.
      *
      * @var list<array{method: string, path: string, payload: array<string, mixed>, timeout: int|null}>
@@ -61,12 +70,34 @@ final class BridgeFake implements Transport
     private int $sessionCounter = 0;
 
     /**
-     * Steps recorded per session token, flattened across batches, so a test can assert
-     * on the whole chain rather than on which batch a step landed in.
+     * Steps recorded per session token and then per tab, flattened across batches, so
+     * a test can assert on a whole chain rather than on which batch a step landed in.
      *
-     * @var array<string, list<array{action: string, values: array<string, mixed>}>>
+     * Tabs are a second level rather than a field on each step so that a test which
+     * cares about one tab can read just that tab, while one that does not — every test
+     * written before tabs existed — still reads the lot in order. The key for steps
+     * that named no tab is self::DEFAULT_TAB.
+     *
+     * @var array<string, array<string, list<array{action: string, values: array<string, mixed>}>>>
      */
     private array $steps = [];
+
+    private int $tabCounter = 0;
+
+    /**
+     * Tabs closed with close_tab, in order.
+     *
+     * @var list<string>
+     */
+    private array $closedTabs = [];
+
+    /**
+     * Scripted step answers for one tab, keyed by tab and then action, taking
+     * precedence over the any-tab answers in $stepOutput.
+     *
+     * @var array<string, array<string, array<string, mixed>>>
+     */
+    private array $tabStepOutput = [];
 
     /**
      * Scripted answers for reading steps, keyed by action type.
@@ -188,9 +219,15 @@ final class BridgeFake implements Transport
      *
      * @param  array<string, mixed>  $output
      */
-    public function answers(string $action, array $output): self
+    public function answers(string $action, array $output, ?string $tab = null): self
     {
-        $this->stepOutput[$action] = $output;
+        if ($tab === null) {
+            $this->stepOutput[$action] = $output;
+
+            return $this;
+        }
+
+        $this->tabStepOutput[$tab][$action] = $output;
 
         return $this;
     }
@@ -338,11 +375,20 @@ final class BridgeFake implements Transport
     /**
      * Every step driven on a session, in order, across all batches.
      *
+     * @param  string|null  $tab  One tab's steps, or null for every tab's in the
+     *                            order they were driven — which is what a test that
+     *                            never opened a tab wants, and gets by default.
      * @return list<array{action: string, values: array<string, mixed>}>
      */
-    public function stepsFor(string $token): array
+    public function stepsFor(string $token, ?string $tab = null): array
     {
-        return $this->steps[$token] ?? [];
+        $tabs = $this->steps[$token] ?? [];
+
+        if ($tab !== null) {
+            return $tabs[$tab] ?? [];
+        }
+
+        return array_merge(...array_values($tabs)) ?: [];
     }
 
     /**
@@ -369,6 +415,10 @@ final class BridgeFake implements Transport
     /**
      * The steps driven, in order, as action names — for asserting a whole chain at once.
      *
+     * Across every tab. Use assertDroveOnTab() to assert one tab's chain on its own,
+     * which is what a test driving two tabs at once wants: this one would depend on
+     * the order the batches happened to arrive in.
+     *
      * @param  list<string>  $actions
      */
     public function assertDroveInOrder(string $token, array $actions): self
@@ -377,6 +427,48 @@ final class BridgeFake implements Transport
             $actions,
             array_map(static fn (array $step): string => $step['action'], $this->stepsFor($token)),
         );
+
+        return $this;
+    }
+
+    /**
+     * One tab's chain, in order.
+     *
+     * @param  string  $tab  The id onNewTab() handed back, i.e. $tab->targetId.
+     * @param  list<string>  $actions
+     */
+    public function assertDroveOnTab(string $token, string $tab, array $actions): self
+    {
+        Assert::assertSame(
+            $actions,
+            array_map(static fn (array $step): string => $step['action'], $this->stepsFor($token, $tab)),
+            "Tab [{$tab}] did not drive those steps in that order."
+        );
+
+        return $this;
+    }
+
+    /**
+     * Assert a tab was closed with close_tab.
+     *
+     * Distinct from assertSessionClosed(), which is the whole browser going. A tab
+     * that ended because its browser did is not closed as far as this is concerned —
+     * nothing asked for it.
+     */
+    public function assertTabClosed(string $tab): self
+    {
+        Assert::assertContains(
+            $tab,
+            $this->closedTabs,
+            "Tab [{$tab}] was not closed. Closed: ".(implode(', ', $this->closedTabs) ?: 'none').'.'
+        );
+
+        return $this;
+    }
+
+    public function assertTabNotClosed(string $tab): self
+    {
+        Assert::assertNotContains($tab, $this->closedTabs, "Tab [{$tab}] was closed.");
 
         return $this;
     }
@@ -533,7 +625,7 @@ final class BridgeFake implements Transport
 
         if ($path === 'browsers') {
             $token = sprintf('bs_fake-%d', ++$this->sessionCounter);
-            $this->steps[$token] = [];
+            $this->steps[$token] = [self::DEFAULT_TAB => []];
 
             return ['session' => $token, 'expires_at' => '2026-01-01T00:10:00+00:00'];
         }
@@ -620,8 +712,34 @@ final class BridgeFake implements Transport
      * @param  array<string, mixed>  $values
      * @return array<string, mixed>
      */
-    private function stepOutputFor(string $action, array $values): array
+    private function stepOutputFor(string $action, array $values, string $tab): array
     {
+        // A tab has to be minted here rather than scripted: onNewTab() cannot hand
+        // back a handle without an id, so a test that never mentions tabs still
+        // needs this to answer with one.
+        if ($action === 'open_tab') {
+            return ['target_id' => sprintf('tab_fake-%d', ++$this->tabCounter)];
+        }
+
+        if ($action === 'close_tab') {
+            $closed = is_string($values['target_id'] ?? null) && $values['target_id'] !== ''
+                ? $values['target_id']
+                : $tab;
+
+            $this->closedTabs[] = $closed;
+
+            return ['target_id' => $closed];
+        }
+
+        // A page scripted for this tab wins over one scripted for any tab, so two
+        // tabs reading different pages can be told apart. Without it both would get
+        // whatever answers() was told last, and a test driving two tabs would pass
+        // while proving nothing — the same trap the per-URL scrape override exists
+        // to avoid.
+        if (isset($this->tabStepOutput[$tab][$action])) {
+            return $this->tabStepOutput[$tab][$action];
+        }
+
         if ($action !== 'scrape') {
             return $this->stepOutput[$action] ?? [];
         }
@@ -655,6 +773,12 @@ final class BridgeFake implements Transport
             throw new SessionExpiredException('That browser session has closed.');
         }
 
+        // Which tab this batch is for. A session sends none until Bridge has told it
+        // one, and this fake never does, so a session's steps stay under one key.
+        $tab = is_string($payload['target_id'] ?? null) && $payload['target_id'] !== ''
+            ? $payload['target_id']
+            : self::DEFAULT_TAB;
+
         $results = [];
         $index = 0;
 
@@ -666,7 +790,7 @@ final class BridgeFake implements Transport
             $action = $step['action'];
             $values = is_array($step['values'] ?? null) ? $step['values'] : [];
 
-            $this->steps[$token][] = ['action' => $action, 'values' => $values];
+            $this->steps[$token][$tab][] = ['action' => $action, 'values' => $values];
 
             $failure = $this->failingSteps[$action] ?? null;
 
@@ -675,7 +799,7 @@ final class BridgeFake implements Transport
                 'action' => $action,
                 'success' => $failure === null,
                 'exit_port' => $failure === null ? 'success' : 'failed',
-                'output' => $failure === null ? $this->stepOutputFor($action, $values) : [],
+                'output' => $failure === null ? $this->stepOutputFor($action, $values, $tab) : [],
                 'error' => $failure,
             ];
 
@@ -688,6 +812,7 @@ final class BridgeFake implements Transport
                     'steps' => $results,
                     'output' => [],
                     'failed_at' => $index,
+                    'target_id' => $tab === self::DEFAULT_TAB ? null : $tab,
                     'expires_at' => '2026-01-01T00:10:00+00:00',
                 ];
             }
@@ -700,6 +825,13 @@ final class BridgeFake implements Transport
             'steps' => $results,
             'output' => [],
             'failed_at' => null,
+            // Echoed back for a batch that named a tab, and deliberately withheld
+            // for one that did not. Real Bridge answers with the tab it bound to
+            // either way, which would have a session pin the tab it spawned with
+            // and start naming it — true, but it would move a session's steps to a
+            // second key here halfway through a test for no gain. The pinning
+            // itself is covered against a real response in BrowserTabTest.
+            'target_id' => $tab === self::DEFAULT_TAB ? null : $tab,
             'expires_at' => '2026-01-01T00:10:00+00:00',
         ];
     }

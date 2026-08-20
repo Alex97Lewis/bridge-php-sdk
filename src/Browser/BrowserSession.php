@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace SystemsX\Bridge\Browser;
 
-use SystemsX\Bridge\Data\ScrapeResult;
+use SystemsX\Bridge\Browser\Concerns\DrivesRemoteBrowser;
 use SystemsX\Bridge\Exceptions\BridgeException;
-use SystemsX\Bridge\Exceptions\StepFailedException;
 use SystemsX\Bridge\Http\Retry;
 use SystemsX\Bridge\Http\Transport;
 
@@ -32,26 +31,14 @@ use SystemsX\Bridge\Http\Transport;
  * The cost is that a failure surfaces when the queue drains rather than at the call
  * that caused it. {@see PendingStep} captures each call's own file and line so the
  * exception can name it anyway.
+ *
+ * This drives the tab the browser spawned with. {@see onNewTab()} opens another on
+ * the same browser, which drives its own page independently; the vocabulary for
+ * driving either lives on {@see DrivesRemoteBrowser}.
  */
 final class BrowserSession
 {
-    private readonly StepQueue $queue;
-
-    /**
-     * The context accumulated by the last flush, so collect() and friends can read
-     * values a step stored under a key.
-     *
-     * @var array<string, mixed>
-     */
-    private array $output = [];
-
-    /** Whether to send each step as it is queued, for debugging. */
-    private bool $eager = false;
-
-    /**
-     * @var array<string, mixed> The output of the final step of the last send.
-     */
-    private array $lastOutput = [];
+    use DrivesRemoteBrowser;
 
     /**
      * @param  int  $stepsTimeout  Seconds to allow a batch. Much longer than an ordinary
@@ -62,198 +49,71 @@ final class BrowserSession
      *                             locked until its lock lapses.
      */
     public function __construct(
-        private readonly Transport $transport,
-        public readonly string $token,
+        Transport $transport,
+        string $token,
         public readonly ?string $expiresAt = null,
-        private readonly int $stepsTimeout = 180,
+        int $stepsTimeout = 180,
     ) {
+        $this->transport = $transport;
+        $this->token = $token;
+        $this->stepsTimeout = $stepsTimeout;
         $this->queue = new StepQueue;
     }
 
     /*
     |--------------------------------------------------------------------------
-    | Chainable
+    | Tabs
     |--------------------------------------------------------------------------
     */
 
     /**
-     * @param  array<string, string>  $headers
-     */
-    public function navigate(string $url, array $headers = []): self
-    {
-        $this->queue(PendingStep::from('navigate', array_filter([
-            'url' => $url,
-            'headers' => $headers === [] ? null : json_encode($headers),
-        ], static fn (mixed $value): bool => $value !== null)));
-
-        return $this;
-    }
-
-    public function type(string $selector, string $value): self
-    {
-        return $this->queue(PendingStep::from('input', ['selector' => $selector, 'value' => $value]));
-    }
-
-    public function click(string $selector): self
-    {
-        return $this->queue(PendingStep::from('click', ['selector' => $selector]));
-    }
-
-    /**
-     * Wait a fixed number of milliseconds.
+     * Open a tab on this browser and drive it independently.
      *
-     * Prefer waitFor() where there is something to wait for: a sleep long enough to be
-     * reliable is almost always longer than the page needs.
-     */
-    public function wait(int $milliseconds): self
-    {
-        return $this->queue(PendingStep::from('sleep', ['duration' => $milliseconds]));
-    }
-
-    public function waitFor(string $selector, ?int $timeoutMilliseconds = null): self
-    {
-        return $this->queue(PendingStep::from('wait_for_element', array_filter([
-            'selector' => $selector,
-            'timeout' => $timeoutMilliseconds,
-        ], static fn (mixed $value): bool => $value !== null)));
-    }
-
-    /**
-     * Wait until a JavaScript expression is true.
-     */
-    public function waitUntil(string $expression, ?int $timeoutMilliseconds = null): self
-    {
-        return $this->queue(PendingStep::from('wait_for_condition', array_filter([
-            'script' => $expression,
-            'timeout' => $timeoutMilliseconds,
-        ], static fn (mixed $value): bool => $value !== null)));
-    }
-
-    /**
-     * Restore a session stored earlier with storeSession().
-     *
-     * One step, and it belongs before the navigation that should carry the session.
-     * It used to be two, either side of the navigate, because localStorage cannot be
-     * written until a page from the session's own origin is open — but that is a
-     * property of one browser driver, and the server's drivers now each hold their
-     * own restore back until they can complete it. A caller no longer pays for it.
-     */
-    public function restoreSession(string $key): self
-    {
-        return $this->queue(PendingStep::from('restore_session', ['session_key' => $key]));
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Reads — each one flushes
-    |--------------------------------------------------------------------------
-    */
-
-    public function canSeeText(string $text, bool $caseSensitive = false): bool
-    {
-        $output = $this->read('can_see_text', ['text' => $text, 'case_sensitive' => $caseSensitive]);
-
-        return (bool) ($output['seen'] ?? false);
-    }
-
-    public function getPageUrl(): string
-    {
-        return (string) ($this->read('get_page_url')['url'] ?? '');
-    }
-
-    public function getPageContent(?int $maxLength = null): string
-    {
-        $values = $maxLength === null ? [] : ['max_length' => $maxLength];
-
-        return (string) ($this->read('get_page_content', $values)['content'] ?? '');
-    }
-
-    public function getText(string $selector): string
-    {
-        return (string) ($this->read('get_text', ['selector' => $selector])['text'] ?? '');
-    }
-
-    /**
-     * Run a script and answer with its return value.
-     */
-    public function script(string $expression): mixed
-    {
-        return $this->read('execute_script', ['script' => $expression])['result'] ?? null;
-    }
-
-    /**
-     * Collect structured data from the page.
-     *
-     * @param  array<string, mixed>  $values  A collect specification, as the Playground builds one.
-     * @return array<string, mixed>
-     */
-    public function collect(array $values = []): array
-    {
-        $output = $this->read('collect', $values);
-
-        /** @var array<string, mixed> $collected */
-        $collected = is_array($output['collected'] ?? null) ? $output['collected'] : $output;
-
-        return $collected;
-    }
-
-    /**
-     * Read a page as a document, on the browser this session already holds.
-     *
-     * Pass a URL to go there first; pass nothing to read the page the session is
-     * already on. Both keep the same browser, so a caller can walk from one page
-     * to the next on one lease — following a link out of one scrape into the next:
+     * Anything chained on what comes back runs on that tab, and this session carries
+     * on wherever it already was:
      *
      *     $browser = bridge()->spawn();
      *
-     *     $page = $browser->scrape('https://example.com/');
-     *     $next = $browser->scrape($page->urls()[0]);
+     *     $index = $browser->scrape('https://example.com/');
      *
-     *     $browser->close();
+     *     $tab = $browser->onNewTab();
+     *     $page = $tab->scrape($index->urls()[0]);
+     *     $tab->close();
      *
-     * A read, so it flushes: everything queued before it — the sign-in, the
-     * navigation — runs first, in the same request, and the scrape sees the page
-     * they produced. That is what makes this the way to scrape behind a login,
-     * where bridge()->scrape() cannot be: that one brings its own browser for
-     * every call and would arrive at the sign-in form.
+     * Unlike the chainable methods this sends immediately rather than queueing, and
+     * deliberately: the tab's id has to exist before anything can be addressed to it.
+     * That is what keeps this tab off the session's page, and what lets two tabs be
+     * driven at once — Bridge locks a batch against the tab it names, so batches on
+     * different tabs no longer wait for each other.
      *
-     *     $page = $browser->restoreSession($key)->scrape($url);
+     * Tabs are capped per browser (`max_tabs_per_session` in the manifest). Close one
+     * when you are done with it; a tab left open holds a live page in the browser
+     * process until the browser itself goes.
      *
-     * @param  string|null  $url  Load this first. Null reads the current page.
-     * @param  int|null  $maxLength  Characters of HTML to read before truncating.
-     * @param  bool  $includeHtml  False to leave the raw HTML out of the response.
-     *                             It is larger than everything else here put
-     *                             together, and a caller reading the markdown and
-     *                             the links should not have to receive it.
+     * @throws BridgeException When Bridge opened no tab, or would not.
      */
-    public function scrape(?string $url = null, ?int $maxLength = null, bool $includeHtml = true): ScrapeResult
+    public function onNewTab(): BrowserTab
     {
-        $values = [];
+        // Flushed first, so a queue left pending on this session runs on this
+        // session's tab. Without it those steps would go in the same request and
+        // land after the open, and Bridge leaves the driver bound to the tab it
+        // has just made — so they would run on the new tab instead.
+        $this->flush();
 
-        if ($url !== null) {
-            $values['url'] = $url;
+        $output = $this->read('open_tab');
+
+        $targetId = $output['target_id'] ?? null;
+
+        if (! is_string($targetId) || $targetId === '') {
+            throw new BridgeException('Bridge opened a tab but did not return an id for it.');
         }
 
-        if ($maxLength !== null) {
-            $values['max_length'] = $maxLength;
-        }
-
-        if (! $includeHtml) {
-            $values['include_html'] = false;
-        }
-
-        return ScrapeResult::fromResponse($this->read('scrape', $values));
-    }
-
-    /**
-     * A screenshot, base64 encoded.
-     */
-    public function screenshot(): ?string
-    {
-        $output = $this->read('screenshot');
-        $shot = $output['screenshot'] ?? $output['image'] ?? null;
-
-        return is_string($shot) ? $shot : null;
+        return new BrowserTab(
+            transport: $this->transport,
+            token: $this->token,
+            targetId: $targetId,
+            stepsTimeout: $this->stepsTimeout,
+        );
     }
 
     /*
@@ -291,135 +151,18 @@ final class BrowserSession
     }
 
     /**
-     * Send anything queued, without needing a value back.
-     *
-     * @return array<string, mixed> The run's accumulated output.
-     */
-    public function flush(): array
-    {
-        if ($this->queue->isEmpty()) {
-            return $this->output;
-        }
-
-        return $this->send($this->queue->drain());
-    }
-
-    /**
-     * Send each step as it is queued from now on.
-     *
-     * For debugging a provider that misbehaves halfway through a batch: errors then
-     * surface at the call that caused them. Slower, and collected data no longer
-     * carries between steps, because Bridge builds a context per request.
-     */
-    public function eager(bool $eager = true): self
-    {
-        $this->eager = $eager;
-
-        return $this;
-    }
-
-    /**
-     * Give the browser up.
+     * Give the browser up, and every tab on it with it.
      *
      * Flushes first, so a queue left pending is not silently discarded — a caller
      * ending with `->click(…)->close()` means for the click to happen.
+     *
+     * To be rid of one tab and keep the browser, close the tab instead:
+     * {@see BrowserTab::close()}.
      */
     public function close(): void
     {
         $this->flush();
 
         $this->transport->delete("browsers/{$this->token}");
-    }
-
-    /**
-     * The run's accumulated output from the last flush, for values a step stored under
-     * a key with `store_as`.
-     *
-     * @return array<string, mixed>
-     */
-    public function output(): array
-    {
-        return $this->output;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Internals
-    |--------------------------------------------------------------------------
-    */
-
-    private function queue(PendingStep $step): self
-    {
-        $this->queue->push($step);
-
-        if ($this->eager) {
-            $this->send($this->queue->drain());
-        }
-
-        return $this;
-    }
-
-    /**
-     * Queue a reading step, flush, and answer with that step's output.
-     *
-     * @param  array<string, mixed>  $values
-     * @return array<string, mixed>
-     */
-    private function read(string $action, array $values = []): array
-    {
-        $step = PendingStep::from($action, $values);
-        $this->queue->push($step);
-
-        $steps = $this->queue->drain();
-        $this->send($steps);
-
-        return $this->lastOutput;
-    }
-
-    /**
-     * @param  list<PendingStep>  $steps
-     * @return array<string, mixed>
-     */
-    private function send(array $steps): array
-    {
-        $payload = array_map(static fn (PendingStep $step): array => $step->toPayload(), $steps);
-
-        // Retry::Never — a batch that timed out after its click landed has already
-        // changed the page, so replaying it clicks twice.
-        $response = $this->transport->post(
-            "browsers/{$this->token}/steps",
-            ['steps' => $payload],
-            Retry::Never,
-            $this->stepsTimeout,
-        );
-
-        /** @var list<array<string, mixed>> $results */
-        $results = is_array($response['steps'] ?? null) ? $response['steps'] : [];
-
-        /** @var array<string, mixed> $output */
-        $output = is_array($response['output'] ?? null) ? $response['output'] : [];
-
-        $this->output = [...$this->output, ...$output];
-        $this->lastOutput = [];
-
-        $failedAt = $response['failed_at'] ?? null;
-
-        if (is_int($failedAt)) {
-            $failed = $results[$failedAt] ?? [];
-            $step = $steps[$failedAt] ?? null;
-
-            throw StepFailedException::forStep(
-                action: is_string($failed['action'] ?? null) ? $failed['action'] : ($step->action ?? 'unknown'),
-                index: $failedAt,
-                reason: is_string($failed['error'] ?? null) ? $failed['error'] : null,
-                origin: $step?->origin() ?? '',
-                steps: $results,
-            );
-        }
-
-        $last = $results === [] ? [] : $results[count($results) - 1];
-        $this->lastOutput = is_array($last['output'] ?? null) ? $last['output'] : [];
-
-        return $this->output;
     }
 }

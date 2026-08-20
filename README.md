@@ -284,9 +284,54 @@ $browser->close();
 `restoreSession`.
 
 **Reads** (each one flushes the queue): `canSeeText`, `getPageUrl`,
-`getPageContent`, `getText`, `collect`, `script`, `screenshot`.
+`getPageContent`, `getText`, `collect`, `script`, `scrape`, `screenshot`.
 
-**Lifecycle:** `spawn`, `reconnect`, `storeSession`, `close`, `flush`, `eager`.
+**Lifecycle:** `spawn`, `reconnect`, `onNewTab`, `storeSession`, `close`, `flush`,
+`eager`.
+
+### Tabs
+
+`onNewTab()` opens a tab on the browser you already hold. Anything chained on what it
+returns runs on that tab, and the session carries on wherever it was:
+
+```php
+$browser = bridge()->spawn();
+
+try {
+    $index = $browser->scrape('https://example.com/');
+
+    $tab = $browser->onNewTab();
+    $page = $tab->scrape($index->urls()[0]);
+    $tab->close();
+} finally {
+    $browser->close();
+}
+```
+
+A tab has the same vocabulary as the session — everything in the two lists above except
+the session-level lifecycle — and batches the same way, so a chain plus a read is still
+one request.
+
+`$tab->close()` closes the tab and leaves the browser running. `$browser->close()` takes
+the browser and every tab on it, so there's no need to close tabs first.
+
+Unlike the chainable methods, `onNewTab()` sends immediately: the tab's id has to exist
+before anything can be addressed to it. That id is also what lets tabs run *at the same
+time* — Bridge locks a batch against the tab it names, so batches on different tabs don't
+wait for each other, where two batches on one tab still refuse to interleave. Driving
+several tabs concurrently therefore means a request per tab, from separate processes or a
+pool; how many actually overlap is set by Bridge's own web-server concurrency, not by how
+many tabs you opened.
+
+Tabs are capped per browser — `max_tabs_per_session` in the manifest, ten by default.
+Each one is a live page holding its own DOM in the browser process, so close them as you
+finish with them rather than opening one per URL and leaving them.
+
+**Tabs need Bridge's Chromium driver.** A tab has to outlive the request that opened it,
+and Bridge's Playwright driver opens a fresh browser context per request and drops it
+again at the end — so an id it handed back would already be meaningless. `onNewTab()`
+refuses there rather than returning one, with a message saying so. Check Bridge's
+`default_driver` setting if you meet it.
 
 Nothing closes a browser for you — unlike a playbook, which discards its own. A
 browser left open holds a lease no playbook can borrow until Bridge reaps it for being
