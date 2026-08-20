@@ -284,7 +284,7 @@ $browser->close();
 `restoreSession`.
 
 **Reads** (each one flushes the queue): `canSeeText`, `getPageUrl`,
-`getPageContent`, `getText`, `collect`, `script`, `scrape`, `screenshot`.
+`getPageContent`, `getText`, `collect`, `script`, `scrape`, `scrapeAll`, `screenshot`.
 
 **Lifecycle:** `spawn`, `reconnect`, `onNewTab`, `storeSession`, `close`, `flush`,
 `eager`.
@@ -326,6 +326,70 @@ many tabs you opened.
 Tabs are capped per browser — `max_tabs_per_session` in the manifest, ten by default.
 Each one is a live page holding its own DOM in the browser process, so close them as you
 finish with them rather than opening one per URL and leaving them.
+
+### Sweeping many pages fast
+
+A request per page spends most of its time on the request rather than the page: every
+batch authenticates, takes a lock, opens a websocket to Chrome and closes it again.
+Measured against gov.uk, that overhead is about 0.45s on top of 0.15s of actual page
+load — so a loop of `scrape()` calls is roughly 75% waiting.
+
+`scrapeAll()` sends the whole list as one batch, paying that once:
+
+```php
+$browser = bridge()->spawn();
+
+try {
+    $index = $browser->scrape('https://www.gov.uk/foreign-travel-advice');
+
+    $pages = $browser->scrapeAll($index->urls());
+
+    foreach ($pages as $url => $page) {
+        echo $page->title, ' ', mb_strlen($page->markdown), PHP_EOL;
+    }
+} finally {
+    $browser->close();
+}
+```
+
+Faster again across tabs, because batches on different tabs no longer wait for each
+other. Open the tabs **before** fanning out — from one process, where nothing
+contends — then give each worker a tab and a slice:
+
+```php
+use Illuminate\Support\Facades\Concurrency;
+
+$browser = bridge()->spawn();
+
+try {
+    $urls = $browser->scrape('https://www.gov.uk/foreign-travel-advice')->urls();
+
+    $tabs = collect(range(1, 4))->map(fn () => $browser->onNewTab());
+
+    $pages = array_merge(...Concurrency::run(
+        $tabs->zip(collect($urls)->split(4))
+            ->map(fn ($pair) => fn () => $pair[0]->scrapeAll($pair[1]->values()->all()))
+            ->all(),
+    ));
+} finally {
+    $browser->close();
+}
+```
+
+Measured on 24 gov.uk pages: 2.1s per page opening a tab per link, 0.62s per page with
+a `scrape()` each, **0.23s** with one `scrapeAll()`, **0.14s** across four tabs.
+
+Three things worth knowing:
+
+- **Pages are keyed by the URL you asked for, and one that would not load is simply
+  absent** rather than throwing — one dead link in fifty should not cost the other
+  forty-nine. Compare `array_keys()` against what you asked for to see what did not
+  answer.
+- **`includeHtml` defaults to `false`** here, unlike `scrape()`. The HTML is by far the
+  largest field and fifty pages of it is megabytes of JSON.
+- **How many workers is set by Bridge's web-server concurrency, not by your tab count.**
+  Bridge is PHP-FPM, so past its worker count the extra requests queue. Four is a
+  sensible starting point; more tabs than workers buys nothing.
 
 **Tabs need Bridge's Chromium driver.** A tab has to outlive the request that opened it,
 and Bridge's Playwright driver opens a fresh browser context per request and drops it

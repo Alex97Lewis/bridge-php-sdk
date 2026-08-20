@@ -119,6 +119,14 @@ final class BridgeFake implements Transport
     private array $failingSteps = [];
 
     /**
+     * How many more times a scripted failure applies, for the ones set with
+     * failsStepTimes(). Absent means it fails every time.
+     *
+     * @var array<string, int>
+     */
+    private array $failingStepBudget = [];
+
+    /**
      * Pages scripted for a scrape, keyed by URL. The '*' key answers any URL.
      *
      * @var array<string, array<string, mixed>>
@@ -239,6 +247,20 @@ final class BridgeFake implements Transport
     public function failsStep(string $action, string $reason = 'Element not found.'): self
     {
         $this->failingSteps[$action] = $reason;
+
+        return $this;
+    }
+
+    /**
+     * Fail a step the first few times it is driven, then let it through.
+     *
+     * For the retrying paths — onNewTab() waits out a browser that is momentarily
+     * busy — where failing forever and never failing both prove the wrong thing.
+     */
+    public function failsStepTimes(string $action, string $reason, int $times): self
+    {
+        $this->failingSteps[$action] = $reason;
+        $this->failingStepBudget[$action] = $times;
 
         return $this;
     }
@@ -793,6 +815,14 @@ final class BridgeFake implements Transport
             $this->steps[$token][$tab][] = ['action' => $action, 'values' => $values];
 
             $failure = $this->failingSteps[$action] ?? null;
+
+            if ($failure !== null && array_key_exists($action, $this->failingStepBudget)) {
+                if ($this->failingStepBudget[$action] > 0) {
+                    $this->failingStepBudget[$action]--;
+                } else {
+                    $failure = null;
+                }
+            }
 
             $results[] = [
                 'index' => $index,

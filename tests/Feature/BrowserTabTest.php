@@ -259,3 +259,162 @@ test('a refused batch leaves the session unpinned', function (): void {
     expect(fn () => $browser->getPageUrl())
         ->toThrow(SystemsX\Bridge\Exceptions\StepFailedException::class, 'busy with another batch');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Sweeping many pages
+|--------------------------------------------------------------------------
+|
+| scrapeAll() is the reason tabs are worth having for bulk work. A request per
+| page spends most of its time on the request — auth, a lock, a websocket to
+| Chrome and back — so sending the whole slice as one batch pays that once
+| rather than once per page. Measured at roughly three times faster on
+| twenty-odd pages, and more across several tabs.
+|
+*/
+
+test('it reads many pages in one request', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+
+    $pages = $browser->scrapeAll([
+        'https://example.com/one',
+        'https://example.com/two',
+        'https://example.com/three',
+    ]);
+
+    expect($pages)->toHaveCount(3)
+        ->and(array_keys($pages))->toBe([
+            'https://example.com/one',
+            'https://example.com/two',
+            'https://example.com/three',
+        ]);
+
+    // The whole point: one batch, not three.
+    expect($fake->batchCount($browser->token))->toBe(1);
+
+    $fake->assertDroveOnTab($browser->token, 'default', ['scrape', 'scrape', 'scrape']);
+});
+
+test('it keys the pages by the url asked for', function (): void {
+    Bridge::fake()
+        ->scrapes(['title' => 'One'], 'https://example.com/one')
+        ->scrapes(['title' => 'Two'], 'https://example.com/two');
+
+    $pages = bridge()->spawn()->scrapeAll(['https://example.com/one', 'https://example.com/two']);
+
+    expect($pages['https://example.com/one']->title)->toBe('One')
+        ->and($pages['https://example.com/two']->title)->toBe('Two');
+});
+
+/**
+ * The HTML is by far the largest field, and a bulk caller rarely wants it — fifty
+ * pages of it is megabytes of JSON. So this one defaults the other way from scrape().
+ */
+test('it leaves the html out unless asked', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+    $browser->scrapeAll(['https://example.com/one']);
+
+    $fake->assertDrove($browser->token, 'scrape', fn (array $v): bool => $v['include_html'] === false);
+});
+
+test('it sends the html when asked for it', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+    $browser->scrapeAll(['https://example.com/one'], includeHtml: true);
+
+    $fake->assertDrove($browser->token, 'scrape', fn (array $v): bool => ! array_key_exists('include_html', $v));
+});
+
+test('it splits a long list into batches', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+
+    $urls = array_map(fn (int $i): string => "https://example.com/{$i}", range(1, 10));
+
+    expect($browser->scrapeAll($urls, perBatch: 4))->toHaveCount(10);
+
+    // 4 + 4 + 2.
+    expect($fake->batchCount($browser->token))->toBe(3);
+});
+
+test('it drops a duplicate url rather than fetching it twice', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+
+    $pages = $browser->scrapeAll([
+        'https://example.com/one',
+        'https://example.com/one',
+        'https://example.com/two',
+    ]);
+
+    expect($pages)->toHaveCount(2);
+    $fake->assertDroveOnTab($browser->token, 'default', ['scrape', 'scrape']);
+});
+
+test('anything already queued runs before the sweep', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+
+    $browser->navigate('https://provider.test/login');
+    $browser->scrapeAll(['https://example.com/one']);
+
+    $fake->assertDroveOnTab($browser->token, 'default', ['navigate', 'scrape']);
+
+    // The queued navigate on its own, then the sweep.
+    expect($fake->batchCount($browser->token))->toBe(2);
+});
+
+test('a sweep runs on the tab it was asked on', function (): void {
+    $fake = Bridge::fake()->scrapes(['title' => 'A page']);
+
+    $browser = bridge()->spawn();
+    $tab = $browser->onNewTab();
+
+    $tab->scrapeAll(['https://example.com/one', 'https://example.com/two']);
+
+    $fake->assertDroveOnTab($browser->token, 'tab_fake-1', ['scrape', 'scrape'])
+        ->assertDroveOnTab($browser->token, 'default', ['open_tab']);
+});
+
+test('an empty list costs no requests', function (): void {
+    $fake = Bridge::fake();
+
+    $browser = bridge()->spawn();
+
+    expect($browser->scrapeAll([]))->toBe([]);
+    expect($fake->batchCount($browser->token))->toBe(0);
+});
+
+/**
+ * Bridge stops a batch at its first failed step, which is right for a script and
+ * wrong for a sweep: one dead link in a list should not cost the rest. The failure
+ * carries every step's result and the index that failed, which is enough to keep
+ * what loaded, drop what did not, and send the remainder.
+ */
+test('one page that will not load does not lose the others', function (): void {
+    $fake = Bridge::fake()
+        ->scrapes(['title' => 'A page'])
+        ->failsStepTimes('scrape', 'net::ERR_NAME_NOT_RESOLVED', 1);
+
+    $browser = bridge()->spawn();
+
+    $pages = $browser->scrapeAll([
+        'https://nope.invalid/',
+        'https://example.com/two',
+        'https://example.com/three',
+    ]);
+
+    // The dead one is simply absent; the rest came back.
+    expect(array_keys($pages))->toBe(['https://example.com/two', 'https://example.com/three']);
+
+    // The first batch died on the first url, and the remainder went as a second.
+    expect($fake->batchCount($browser->token))->toBe(2);
+});

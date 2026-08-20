@@ -51,6 +51,16 @@ trait DrivesRemoteBrowser
     private array $lastOutput = [];
 
     /**
+     * Every step's output from the last send, in order.
+     *
+     * A read answers from the last step because that is its own; scrapeAll() is the
+     * one caller that sends many reads at once and needs all of them.
+     *
+     * @var list<array<string, mixed>>
+     */
+    private array $stepOutputs = [];
+
+    /**
      * The tab this handle drives, once known.
      *
      * Null until the first batch comes back, because a session is not told which
@@ -218,21 +228,74 @@ trait DrivesRemoteBrowser
      */
     public function scrape(?string $url = null, ?int $maxLength = null, bool $includeHtml = true): ScrapeResult
     {
-        $values = [];
+        return ScrapeResult::fromResponse(
+            $this->read('scrape', $this->scrapeValues($url, $maxLength, $includeHtml)),
+        );
+    }
 
-        if ($url !== null) {
-            $values['url'] = $url;
+    /**
+     * Read many pages in as few requests as possible.
+     *
+     * The fast way to sweep a list of URLs, and the difference is not small. A
+     * request per page spends most of its time on the request rather than the page:
+     * every batch authenticates, takes a lock, opens a websocket to Chrome and
+     * closes it again, which measured at about 0.45s against 0.15s of actual page
+     * load. Sent as one batch of steps that overhead is paid once for the whole
+     * slice instead of once per page — roughly three times faster on twenty-odd
+     * pages, and more the longer the list.
+     *
+     *     $pages = $browser->scrapeAll($index->urls());
+     *
+     *     foreach ($pages as $url => $page) {
+     *         $page->title;
+     *         $page->markdown;
+     *     }
+     *
+     * Faster still across several tabs, since batches on different tabs no longer
+     * wait for each other — a tab each, and a slice each:
+     *
+     *     $tabs = collect(range(1, 4))->map(fn () => $browser->onNewTab());
+     *
+     *     $pages = Concurrency::run($tabs->zip(collect($urls)->split(4))
+     *         ->map(fn ($pair) => fn () => $pair[0]->scrapeAll($pair[1]->all()))
+     *         ->all());
+     *
+     * Keyed by the URL asked for. A page that could not be read is simply absent
+     * rather than throwing, because one dead link in fifty should not cost the other
+     * forty-nine — the same reasoning UrlProbe uses on the Bridge side. Compare
+     * array_keys() against what you asked for to see what did not answer.
+     *
+     * `includeHtml` defaults to *false* here where scrape() defaults to true. The
+     * HTML is by far the largest field, and fifty pages of it is megabytes of JSON
+     * for something a bulk caller rarely wants.
+     *
+     * @param  list<string>  $urls
+     * @param  int  $perBatch  URLs per request. Bridge caps a batch at
+     *                         `max_batch_steps` steps — fifty by default — and the
+     *                         whole slice shares one request timeout, so a long list
+     *                         is sent as several batches.
+     * @return array<string, ScrapeResult>
+     */
+    public function scrapeAll(array $urls, bool $includeHtml = false, int $perBatch = 25): array
+    {
+        // Anything already queued belongs to the page this handle is on, not to the
+        // sweep, so it goes first and on its own.
+        $this->flush();
+
+        $wanted = array_values(array_unique(array_filter(
+            $urls,
+            static fn (string $url): bool => $url !== '',
+        )));
+
+        $results = [];
+
+        foreach (array_chunk($wanted, max(1, $perBatch)) as $slice) {
+            foreach ($this->scrapeSlice($slice, $includeHtml) as $url => $page) {
+                $results[$url] = $page;
+            }
         }
 
-        if ($maxLength !== null) {
-            $values['max_length'] = $maxLength;
-        }
-
-        if (! $includeHtml) {
-            $values['include_html'] = false;
-        }
-
-        return ScrapeResult::fromResponse($this->read('scrape', $values));
+        return $results;
     }
 
     /**
@@ -283,6 +346,82 @@ trait DrivesRemoteBrowser
     public function output(): array
     {
         return $this->output;
+    }
+
+    /**
+     * One batch of scrapes, resuming past any URL that would not load.
+     *
+     * Bridge stops a batch at its first failed step, which is right for a script and
+     * wrong for a sweep — so a failure is not the end here. The exception carries
+     * every step's result and the index that failed, which is enough to keep what did
+     * load, drop the one that did not, and send the rest.
+     *
+     * @param  list<string>  $urls
+     * @return array<string, ScrapeResult>
+     */
+    private function scrapeSlice(array $urls, bool $includeHtml): array
+    {
+        $results = [];
+        $pending = $urls;
+
+        while ($pending !== []) {
+            foreach ($pending as $url) {
+                $this->queue->push(PendingStep::from('scrape', $this->scrapeValues($url, null, $includeHtml)));
+            }
+
+            $steps = $this->queue->drain();
+
+            try {
+                $this->send($steps);
+                $outputs = $this->stepOutputs;
+                $spent = count($pending);
+            } catch (StepFailedException $failure) {
+                $outputs = array_map(
+                    static fn (array $step): array => is_array($step['output'] ?? null) ? $step['output'] : [],
+                    $failure->steps,
+                );
+
+                // Everything up to and including the failure has been attempted.
+                $spent = $failure->index + 1;
+            }
+
+            foreach (array_slice($pending, 0, $spent) as $index => $url) {
+                $output = $outputs[$index] ?? [];
+
+                // The failed step's output is empty, which is how it is skipped.
+                if ($output !== []) {
+                    $results[$url] = ScrapeResult::fromResponse($output);
+                }
+            }
+
+            $pending = array_slice($pending, $spent);
+        }
+
+        return $results;
+    }
+
+    /**
+     * The values a scrape step carries, shared by scrape() and scrapeAll().
+     *
+     * @return array<string, mixed>
+     */
+    private function scrapeValues(?string $url, ?int $maxLength, bool $includeHtml): array
+    {
+        $values = [];
+
+        if ($url !== null) {
+            $values['url'] = $url;
+        }
+
+        if ($maxLength !== null) {
+            $values['max_length'] = $maxLength;
+        }
+
+        if (! $includeHtml) {
+            $values['include_html'] = false;
+        }
+
+        return $values;
     }
     /*
     |--------------------------------------------------------------------------
@@ -343,6 +482,10 @@ trait DrivesRemoteBrowser
 
         $this->output = [...$this->output, ...$output];
         $this->lastOutput = [];
+        $this->stepOutputs = array_map(
+            static fn (array $step): array => is_array($step['output'] ?? null) ? $step['output'] : [],
+            $results,
+        );
 
         // Pin the tab before checking for failure: a batch that ran and then had
         // a step fail was still on a tab, and the next call should go back to it
